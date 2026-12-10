@@ -3,6 +3,15 @@ from agentops.semconv import SpanAttributes
 
 
 class TestTokenUsageToAttributes:
+    def test_missing_usage_stays_absent_for_legacy_and_otel_names(self):
+        attrs = TokenUsage().to_attributes()
+
+        assert attrs == {}
+        assert SpanAttributes.LLM_USAGE_PROMPT_TOKENS not in attrs
+        assert SpanAttributes.LLM_USAGE_INPUT_TOKENS not in attrs
+        assert SpanAttributes.LLM_USAGE_COMPLETION_TOKENS not in attrs
+        assert SpanAttributes.LLM_USAGE_OUTPUT_TOKENS not in attrs
+
     def test_skips_zero_values(self):
         usage = TokenUsage(
             prompt_tokens=0,
