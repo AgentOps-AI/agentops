@@ -6,6 +6,7 @@ It instruments streams to collect telemetry data for monitoring and analysis.
 """
 
 import time
+from collections import defaultdict
 from typing import Any, AsyncIterator, Iterator
 
 from opentelemetry import context as context_api
@@ -17,6 +18,22 @@ from agentops.instrumentation.common.wrappers import _with_tracer_wrapper
 from agentops.instrumentation.providers.openai.utils import is_metrics_enabled
 from agentops.instrumentation.providers.openai.wrappers.chat import handle_chat_attributes, _create_tool_span
 from agentops.semconv import SpanAttributes, LLMRequestTypeValues, MessageAttributes
+
+
+def _record_chat_choices(span: Span, content_chunks: dict[int, list[str]], finish_reasons: dict[int, str]) -> int:
+    """Record each choice's completion attributes and return the total content length."""
+    content_length = 0
+    for index, chunks in content_chunks.items():
+        content = "".join(chunks)
+        if content:
+            span.set_attribute(MessageAttributes.COMPLETION_CONTENT.format(i=index), content)
+            span.set_attribute(MessageAttributes.COMPLETION_ROLE.format(i=index), "assistant")
+            content_length += len(content)
+
+    for index, reason in finish_reasons.items():
+        span.set_attribute(MessageAttributes.COMPLETION_FINISH_REASON.format(i=index), reason)
+
+    return content_length
 
 
 class OpenaiStreamWrapper:
@@ -44,8 +61,8 @@ class OpenaiStreamWrapper:
         self._start_time = time.time()
         self._first_token_time = None
         self._chunk_count = 0
-        self._content_chunks = []
-        self._finish_reason = None
+        self._content_chunks: dict[int, list[str]] = defaultdict(list)
+        self._finish_reasons: dict[int, str] = {}
         self._model = None
         self._response_id = None
         self._usage = None
@@ -140,17 +157,18 @@ class OpenaiStreamWrapper:
             if not hasattr(choice, "delta"):
                 continue
 
+            choice_index = getattr(choice, "index", 0)
             delta = choice.delta
 
             # Content
             if hasattr(delta, "content") and delta.content is not None:
-                self._content_chunks.append(delta.content)
+                self._content_chunks[choice_index].append(delta.content)
 
             # Tool calls
             if hasattr(delta, "tool_calls") and delta.tool_calls:
                 for tool_call in delta.tool_calls:
                     if hasattr(tool_call, "index"):
-                        idx = tool_call.index
+                        idx = (choice_index, tool_call.index)
                         if idx not in self._tool_calls:
                             self._tool_calls[idx] = {
                                 "id": "",
@@ -169,28 +187,18 @@ class OpenaiStreamWrapper:
 
             # Finish reason
             if hasattr(choice, "finish_reason") and choice.finish_reason:
-                self._finish_reason = choice.finish_reason
+                self._finish_reasons[choice_index] = choice.finish_reason
 
     def _finalize_stream(self) -> None:
         """Finalize the stream and set final attributes on the span."""
         total_time = time.time() - self._start_time
-
-        # Aggregate content
-        full_content = "".join(self._content_chunks)
 
         # Set generation time
         if self._first_token_time:
             generation_time = total_time - (self._first_token_time - self._start_time)
             self._span.set_attribute(SpanAttributes.LLM_STREAMING_TIME_TO_GENERATE, generation_time)
 
-        # Add content attributes
-        if full_content:
-            self._span.set_attribute(MessageAttributes.COMPLETION_CONTENT.format(i=0), full_content)
-            self._span.set_attribute(MessageAttributes.COMPLETION_ROLE.format(i=0), "assistant")
-
-        # Set finish reason
-        if self._finish_reason:
-            self._span.set_attribute(MessageAttributes.COMPLETION_FINISH_REASON.format(i=0), self._finish_reason)
+        content_length = _record_chat_choices(self._span, self._content_chunks, self._finish_reasons)
 
         # Create tool spans for each tool call
         if len(self._tool_calls) > 0:
@@ -212,7 +220,7 @@ class OpenaiStreamWrapper:
 
         # Stream statistics
         self._span.set_attribute("llm.openai.stream.chunk_count", self._chunk_count)
-        self._span.set_attribute("llm.openai.stream.content_length", len(full_content))
+        self._span.set_attribute("llm.openai.stream.content_length", content_length)
         self._span.set_attribute("llm.openai.stream.total_duration", total_time)
 
         # Add completion event
@@ -220,7 +228,7 @@ class OpenaiStreamWrapper:
             "stream_completed",
             {
                 "chunks_received": self._chunk_count,
-                "total_content_length": len(full_content),
+                "total_content_length": content_length,
                 "duration": total_time,
                 "had_tool_calls": len(self._tool_calls) > 0,
             },
@@ -249,8 +257,8 @@ class OpenAIAsyncStreamWrapper:
         self._start_time = time.time()
         self._first_token_time = None
         self._chunk_count = 0
-        self._content_chunks = []
-        self._finish_reason = None
+        self._content_chunks: dict[int, list[str]] = defaultdict(list)
+        self._finish_reasons: dict[int, str] = {}
         self._model = None
         self._response_id = None
         self._usage = None
@@ -357,17 +365,18 @@ class OpenAIAsyncStreamWrapper:
             if not hasattr(choice, "delta"):
                 continue
 
+            choice_index = getattr(choice, "index", 0)
             delta = choice.delta
 
             # Content
             if hasattr(delta, "content") and delta.content is not None:
-                self._content_chunks.append(delta.content)
+                self._content_chunks[choice_index].append(delta.content)
 
             # Tool calls
             if hasattr(delta, "tool_calls") and delta.tool_calls:
                 for tool_call in delta.tool_calls:
                     if hasattr(tool_call, "index"):
-                        idx = tool_call.index
+                        idx = (choice_index, tool_call.index)
                         if idx not in self._tool_calls:
                             self._tool_calls[idx] = {
                                 "id": "",
@@ -386,28 +395,18 @@ class OpenAIAsyncStreamWrapper:
 
             # Finish reason
             if hasattr(choice, "finish_reason") and choice.finish_reason:
-                self._finish_reason = choice.finish_reason
+                self._finish_reasons[choice_index] = choice.finish_reason
 
     def _finalize_stream(self) -> None:
         """Finalize the stream and set final attributes on the span."""
         total_time = time.time() - self._start_time
-
-        # Aggregate content
-        full_content = "".join(self._content_chunks)
 
         # Set generation time
         if self._first_token_time:
             generation_time = total_time - (self._first_token_time - self._start_time)
             self._span.set_attribute(SpanAttributes.LLM_STREAMING_TIME_TO_GENERATE, generation_time)
 
-        # Add content attributes
-        if full_content:
-            self._span.set_attribute(MessageAttributes.COMPLETION_CONTENT.format(i=0), full_content)
-            self._span.set_attribute(MessageAttributes.COMPLETION_ROLE.format(i=0), "assistant")
-
-        # Set finish reason
-        if self._finish_reason:
-            self._span.set_attribute(MessageAttributes.COMPLETION_FINISH_REASON.format(i=0), self._finish_reason)
+        content_length = _record_chat_choices(self._span, self._content_chunks, self._finish_reasons)
 
         # Create tool spans for each tool call
         if len(self._tool_calls) > 0:
@@ -429,7 +428,7 @@ class OpenAIAsyncStreamWrapper:
 
         # Stream statistics
         self._span.set_attribute("llm.openai.stream.chunk_count", self._chunk_count)
-        self._span.set_attribute("llm.openai.stream.content_length", len(full_content))
+        self._span.set_attribute("llm.openai.stream.content_length", content_length)
         self._span.set_attribute("llm.openai.stream.total_duration", total_time)
 
         # Add completion event
@@ -437,7 +436,7 @@ class OpenAIAsyncStreamWrapper:
             "stream_completed",
             {
                 "chunks_received": self._chunk_count,
-                "total_content_length": len(full_content),
+                "total_content_length": content_length,
                 "duration": total_time,
                 "had_tool_calls": len(self._tool_calls) > 0,
             },
