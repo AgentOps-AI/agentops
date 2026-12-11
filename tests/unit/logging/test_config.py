@@ -1,4 +1,5 @@
 import os
+import io
 import logging
 import pytest
 from unittest.mock import patch, MagicMock, mock_open
@@ -125,6 +126,18 @@ class TestConfigureLogging:
         stream_handlers = [h for h in logger.handlers if isinstance(h, logging.StreamHandler)]
         assert len(stream_handlers) >= 1
 
+    @pytest.mark.parametrize("encoding", ["cp1252", "utf-8"])
+    def test_configure_logging_writes_unicode_to_console(self, encoding, monkeypatch, capsys):
+        monkeypatch.setenv("AGENTOPS_LOGGING_TO_FILE", "false")
+        mock_config = MagicMock(log_level=logging.INFO)
+        message = "🖇 AgentOps: Café is on the free plan 🤔\n"
+        with io.TextIOWrapper(io.BytesIO(), encoding=encoding) as stderr:
+            with patch("sys.stderr", stderr):
+                configure_logging(mock_config)
+            logger.info("%s is on the free plan 🤔", "Café")
+            assert stderr.buffer.getvalue() == message.encode(encoding, errors="backslashreplace")
+        assert capsys.readouterr().err == ""
+
     @patch("builtins.open", new_callable=mock_open)
     def test_configure_logging_with_file_logging_enabled(self, mock_file):
         """Test configure_logging with file logging enabled"""
@@ -142,6 +155,7 @@ class TestConfigureLogging:
             call_args = mock_file.call_args
             assert call_args[0][0].endswith("agentops.log")
             assert call_args[0][1] == "w"
+            assert call_args.kwargs["encoding"] == "utf-8"
 
     def test_configure_logging_with_file_logging_disabled(self):
         """Test configure_logging with file logging disabled"""

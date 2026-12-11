@@ -9,6 +9,15 @@ logger.propagate = False
 logger.setLevel(logging.CRITICAL)
 
 
+class _ConsoleHandler(logging.StreamHandler):
+    def format(self, record):
+        message = super().format(record)
+        encoding = getattr(self.stream, "encoding", None)
+        if encoding and getattr(self.stream, "errors", "strict") in (None, "strict"):
+            return message.encode(encoding, errors="backslashreplace").decode(encoding)
+        return message
+
+
 def configure_logging(config=None):  # Remove type hint temporarily to avoid circular import
     """Configure the AgentOps logger with console and optional file handlers.
 
@@ -43,7 +52,7 @@ def configure_logging(config=None):  # Remove type hint temporarily to avoid cir
         logger.removeHandler(handler)
 
     # Configure console logging
-    stream_handler = logging.StreamHandler()
+    stream_handler = _ConsoleHandler()
     stream_handler.setLevel(log_level)
     stream_handler.setFormatter(AgentOpsLogFormatter())
     logger.addHandler(stream_handler)
@@ -51,7 +60,7 @@ def configure_logging(config=None):  # Remove type hint temporarily to avoid cir
     # Configure file logging if enabled
     log_to_file = os.environ.get("AGENTOPS_LOGGING_TO_FILE", "True").lower() == "true"
     if log_to_file:
-        file_handler = logging.FileHandler("agentops.log", mode="w")
+        file_handler = logging.FileHandler("agentops.log", mode="w", encoding="utf-8")
         file_handler.setLevel(log_level)
         formatter = AgentOpsLogFileFormatter("%(asctime)s - %(levelname)s - %(message)s")
         file_handler.setFormatter(formatter)
