@@ -92,23 +92,41 @@ class StreamingResultWrapper:
         self.agent_id = agent_id
         self.agent_context = agent_context
         self.streaming_context_manager = streaming_context_manager
+        self._iterator = iter(original_result)
         self._consumed = False
 
     def __iter__(self):
-        """Return iterator that keeps agent span active during iteration."""
+        return self
+
+    def __next__(self):
+        if self._consumed:
+            raise StopIteration
         context_token = otel_context.attach(self.agent_context)
         try:
-            # Execute iteration within agent context
-            for item in self.original_result:
-                # Each item is yielded within the agent span context
-                yield item
+            return next(self._iterator)
+        except BaseException:
+            self._finish()
+            raise
         finally:
-            # Clean up when iteration is complete
             otel_context.detach(context_token)
-            if not self._consumed:
-                self._consumed = True
-                self.span.end()
-                self.streaming_context_manager.remove_context(self.agent_id)
+
+    def close(self):
+        if self._consumed:
+            return
+        context_token = otel_context.attach(self.agent_context)
+        try:
+            close = getattr(self._iterator, "close", None)
+            if close is not None:
+                close()
+        finally:
+            otel_context.detach(context_token)
+            self._finish()
+
+    def _finish(self):
+        if not self._consumed:
+            self._consumed = True
+            self.span.end()
+            self.streaming_context_manager.remove_context(self.agent_id)
 
     def __getattr__(self, name):
         """Delegate attribute access to the original result."""
