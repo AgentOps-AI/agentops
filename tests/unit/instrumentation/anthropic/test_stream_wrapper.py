@@ -123,3 +123,44 @@ def test_stream_final_message_attributes(mock_tracer, mock_stream_manager):
     span.set_attribute.assert_any_call(SpanAttributes.LLM_USAGE_PROMPT_TOKENS, 10)
     span.set_attribute.assert_any_call(SpanAttributes.LLM_USAGE_COMPLETION_TOKENS, 20)
     span.set_attribute.assert_any_call(SpanAttributes.LLM_USAGE_TOTAL_TOKENS, 30)
+
+
+def test_stream_wrapper_has_no_return_in_finally():
+    """A `return` inside `finally` is a SyntaxWarning on Python 3.14 (PEP 765)
+    and a SyntaxError on later versions."""
+    import warnings
+    from pathlib import Path
+    from agentops.instrumentation.providers.anthropic import stream_wrapper
+
+    source = Path(stream_wrapper.__file__).read_text()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", SyntaxWarning)
+        compile(source, stream_wrapper.__file__, "exec")
+
+
+def test_sync_stream_exit_does_not_swallow_base_exception(mock_tracer, mock_stream_manager):
+    """KeyboardInterrupt raised while recording the exit must reach the caller."""
+    wrapper = messages_stream_wrapper(mock_tracer)
+    result = wrapper(MagicMock(return_value=mock_stream_manager), None, [], {})
+    span = mock_tracer.start_span.return_value
+    span.record_exception.side_effect = KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        result.__exit__(ValueError, ValueError("boom"), None)
+
+    span.end.assert_called()
+
+
+@pytest.mark.asyncio
+async def test_async_stream_exit_does_not_swallow_base_exception(mock_tracer, mock_async_stream_manager):
+    """KeyboardInterrupt raised while recording the exit must reach the caller."""
+    wrapper = messages_stream_async_wrapper(mock_tracer)
+    result = wrapper(MagicMock(return_value=mock_async_stream_manager), None, [], {})
+    span = mock_tracer.start_span.return_value
+    await result.__aenter__()
+    span.record_exception.side_effect = KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        await result.__aexit__(ValueError, ValueError("boom"), None)
+
+    span.end.assert_called()

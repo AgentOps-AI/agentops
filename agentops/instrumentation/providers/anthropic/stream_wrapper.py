@@ -177,10 +177,12 @@ def messages_stream_wrapper(tracer, wrapped, instance, args, kwargs):
                                     span.set_attribute(SpanAttributes.LLM_USAGE_TOTAL_TOKENS, total_tokens)
                     except Exception as e:
                         logger.debug(f"Failed to extract final message data: {e}")
+                except Exception as e:
+                    logger.debug(f"Failed to record stream exit data: {e}")
                 finally:
                     if span.is_recording():
                         span.end()
-                    return self.original_manager.__exit__(exc_type, exc_val, exc_tb)
+                return self.original_manager.__exit__(exc_type, exc_val, exc_tb)
 
         stream_manager = wrapped(*args, **kwargs)
 
@@ -418,10 +420,12 @@ def messages_stream_async_wrapper(tracer, wrapped, instance, args, kwargs):
                                         span.set_attribute(SpanAttributes.LLM_USAGE_TOTAL_TOKENS, total_tokens)
                         except Exception as e:
                             logger.debug(f"Failed to extract final async message data: {e}")
+                    except Exception as e:
+                        logger.debug(f"Failed to record async stream exit data: {e}")
                     finally:
                         if span.is_recording():
                             span.end()
-                        return await self.original_manager.__aexit__(exc_type, exc_val, exc_tb)
+                    return await self.original_manager.__aexit__(exc_type, exc_val, exc_tb)
 
             return TracedAsyncStreamManager(stream_manager)
 
