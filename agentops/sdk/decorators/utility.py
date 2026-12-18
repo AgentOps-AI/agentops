@@ -49,15 +49,29 @@ def _process_sync_generator(span: trace.Span, generator: types.GeneratorType):
     # Context will be detached during garbage collection
 
 
-async def _process_async_generator(span: trace.Span, context_token: Any, generator: types.AsyncGeneratorType):
-    """Process an asynchronous generator and manage its span lifecycle"""
-    try:
-        async for item in generator:
-            yield item
-    finally:
-        # Always ensure span is ended and context detached
-        span.end()
-        context_api.detach(context_token)
+def _process_async_generator(span: trace.Span, context_token: Any, generator: types.AsyncGeneratorType):
+    """Keep the stream span current only while executing the producer."""
+    # make_span attached this token in the caller. Iteration and cleanup may
+    # run in other tasks, where that token cannot be detached.
+    context_api.detach(context_token)
+
+    async def iterate():
+        try:
+            while True:
+                with trace.use_span(span):
+                    try:
+                        item = await generator.__anext__()
+                    except StopAsyncIteration:
+                        return
+                yield item
+        finally:
+            try:
+                with trace.use_span(span):
+                    await generator.aclose()
+            finally:
+                span.end()
+
+    return iterate()
 
 
 def _get_current_span_info():
