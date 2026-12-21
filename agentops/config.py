@@ -33,6 +33,14 @@ class ConfigDict(TypedDict):
     log_session_replay_url: Optional[bool]
 
 
+def _default_export_flush_interval() -> int:
+    if os.getenv("AGENTOPS_EXPORT_FLUSH_INTERVAL") is not None:
+        return get_env_int("AGENTOPS_EXPORT_FLUSH_INTERVAL", 1000)
+    if os.getenv("AGENTOPS_MAX_WAIT_TIME") is not None:
+        return get_env_int("AGENTOPS_MAX_WAIT_TIME", 1000)
+    return 1000
+
+
 @dataclass
 class Config:
     api_key: Optional[str] = field(
@@ -56,7 +64,7 @@ class Config:
     )
 
     export_flush_interval: int = field(
-        default_factory=lambda: get_env_int("AGENTOPS_EXPORT_FLUSH_INTERVAL", 1000),
+        default_factory=_default_export_flush_interval,
         metadata={"description": "Time interval in milliseconds between automatic exports of telemetry data"},
     )
 
@@ -135,6 +143,11 @@ class Config:
         default_factory=lambda: None, metadata={"description": "Custom span processor for OpenTelemetry trace data"}
     )
 
+    _export_flush_interval_explicit: bool = field(default=False, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._export_flush_interval_explicit = os.getenv("AGENTOPS_EXPORT_FLUSH_INTERVAL") is not None
+
     def configure(
         self,
         api_key: Optional[str] = None,
@@ -180,11 +193,14 @@ class Config:
         if app_url is not None:
             self.app_url = app_url
 
-        if max_wait_time is not None:
-            self.max_wait_time = max_wait_time
-
         if export_flush_interval is not None:
             self.export_flush_interval = export_flush_interval
+            self._export_flush_interval_explicit = True
+
+        if max_wait_time is not None:
+            self.max_wait_time = max_wait_time
+            if export_flush_interval is None and not self._export_flush_interval_explicit:
+                self.export_flush_interval = max_wait_time
 
         if max_queue_size is not None:
             self.max_queue_size = max_queue_size
