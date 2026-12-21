@@ -75,7 +75,7 @@ requires-dist = [
     { name = "jinja2", specifier = ">=3.1.6" },
     { name = "jockey", editable = "jockey" },
     { name = "jsonschema" },
-    { name = "llm-prices", specifier = ">=1.8.0" },
+    { name = "llm-prices", specifier = ">=1.13.2" },
     { name = "opentelemetry-api", specifier = ">=1.30.0" },
     { name = "opentelemetry-sdk", specifier = ">=1.30.0" },
     { name = "opentelemetry-semantic-conventions", specifier = ">=0.43b0" },
@@ -833,11 +833,11 @@ wheels = [
 
 [[package]]
 name = "llm-prices"
-version = "1.8.0"
+version = "1.13.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/0d/08/f11310db506a4ce63e0ea220ede2a61980fd735ec0d232c14d7b9fc8810e/llm_prices-1.8.0.tar.gz", hash = "sha256:3212c251ee3ed66694b2c637dbb7fef4bd296958a3b33f8949a71e3ffe8865cd", size = 98387, upload-time = "2026-11-18T16:27:25.500Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ea/85/b5ec95769c3aac49a356d25c703c2e679c0fd21b9363e1f8a251ca032170/llm_prices-1.13.2.tar.gz", hash = "sha256:f2995d8376e8143bc742cbabe7c55a0a621623cdf07c207a726da13d5439019e", size = 123703, upload-time = "2026-12-19T22:13:06.055Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3a/72/5211d6fa7715509835bbd1d498b0469bbe5db260da1394cdb2e54d6ee9aa/llm_prices-1.8.0-py3-none-any.whl", hash = "sha256:9bb73b94bf99a127e1eea60706b1c4672af6315b8980bd7e98bc354d80b6cebd", size = 82123, upload-time = "2026-11-18T16:27:24.079Z" },
+    { url = "https://files.pythonhosted.org/packages/5c/e9/15fb52e9962edaa1fd17c157d9f17558b4851b678728e204ab5c8b400396/llm_prices-1.13.2-py3-none-any.whl", hash = "sha256:8af0e1c8dc8704ed70c9e2de5cdadcd92bdb97c5f3edfdecea4f93a4e8326241", size = 105509, upload-time = "2026-12-19T22:13:04.933Z" },
 ]
 
 [[package]]
