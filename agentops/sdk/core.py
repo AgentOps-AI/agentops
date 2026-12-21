@@ -82,7 +82,7 @@ def setup_telemetry(
     metrics_endpoint: str = "https://otlp.agentops.ai/v1/metrics",
     max_queue_size: int = 512,
     max_wait_time: int = 5000,
-    export_flush_interval: int = 1000,
+    export_flush_interval: Optional[int] = None,
     jwt_provider: Optional[Callable[[], Optional[str]]] = None,
 ) -> tuple[TracerProvider, MeterProvider]:
     """
@@ -117,10 +117,15 @@ def setup_telemetry(
     exporter = AuthenticatedOTLPExporter(endpoint=exporter_endpoint, jwt_provider=jwt_provider)
 
     # Regular processor for normal spans and immediate export
+    effective_flush_interval = (
+        export_flush_interval
+        if export_flush_interval is not None
+        else (max_wait_time if max_wait_time != 5000 else 1000)
+    )
     processor = BatchSpanProcessor(
         exporter,
         max_export_batch_size=max_queue_size,
-        schedule_delay_millis=export_flush_interval,
+        schedule_delay_millis=effective_flush_interval,
     )
     provider.add_span_processor(processor)
     internal_processor = InternalSpanProcessor()  # Catches spans for AgentOps on-terminal printing
@@ -197,6 +202,8 @@ class TracingCore:
         kwargs.setdefault("exporter_endpoint", "https://otlp.agentops.ai/v1/traces")
         kwargs.setdefault("metrics_endpoint", "https://otlp.agentops.ai/v1/metrics")
         kwargs.setdefault("max_queue_size", 512)
+        if "export_flush_interval" not in kwargs and kwargs.get("max_wait_time") is not None:
+            kwargs["export_flush_interval"] = kwargs["max_wait_time"]
         kwargs.setdefault("max_wait_time", 5000)
         kwargs.setdefault("export_flush_interval", 1000)
 
