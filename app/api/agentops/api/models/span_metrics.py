@@ -25,14 +25,34 @@ MODEL_LOOKUP_ALIASES = {
 }
 
 
-def _llm_prices_rate(model: str, direction: Literal["input", "output"]) -> Optional[Decimal]:
+def _provider_price(model: str, attrs: dict[str, Any]) -> llm_prices.Price | None:
+    host = attrs.get("gen_ai.provider.name") or attrs.get("gen_ai.system")
+    if not isinstance(host, str):
+        return None
+    host = {"aws.bedrock": "bedrock", "gcp.gemini": "google"}.get(host, host)
+    provider = llm_prices.Provider.parse(host)
+    if provider is None:
+        return None
+    row = llm_prices.lookup_provider(provider, model)
+    # A hosting platform can charge a different rate than the model maker.
+    if row is None or row.status != "listed" or row.provider != provider.value:
+        return None
+    return row
+
+
+def _llm_prices_rate(
+    model: str, direction: Literal["input", "output"], attrs: dict[str, Any] | None = None
+) -> Decimal | None:
     """USD per token for `model` from llm-prices, or None when it has no price for that direction.
 
     tokencost's table stops at its last release, so models released after it (gpt-5.x, gpt-6.x,
     Claude Opus 4.6+, Gemini 3.x, ...) are missing from it. llm-prices keeps dated list prices
     for them and resolves provider prefixes and dated snapshot ids.
     """
-    price = llm_prices.lookup(model)
+    if attrs and (attrs.get("gen_ai.provider.name") or attrs.get("gen_ai.system")):
+        price = _provider_price(model, attrs)
+    else:
+        price = llm_prices.lookup(model)
     if price is None:
         return None
     rate = price.input if direction == "input" else price.output
@@ -257,13 +277,62 @@ class SpanMetricsMixin(ClickhouseModel):
         return model_name
 
     @cached_property
+    def _span_estimate(self) -> tuple[Decimal, Decimal] | None:
+        """Estimate both token buckets once, using the actual seller and full prompt length."""
+        # Aggregated rows can combine different providers and context windows.
+        attrs = getattr(self, "span_attributes", None)
+        if not isinstance(attrs, dict) or not self.model_for_cost:
+            return None
+
+        row = _provider_price(self.model_for_cost, attrs)
+        if row is None:
+            return None
+
+        # A single cache creation count cannot distinguish retention periods.
+        if any(
+            attrs.get(key) not in (None, "", 0, "0")
+            for key in (
+                "gen_ai.usage.cache_creation_input_tokens",
+                "gen_ai.usage.cache_write_input_tokens",
+                "gen_ai.usage.input_audio_tokens",
+                "gen_ai.usage.output_audio_tokens",
+            )
+        ):
+            return None
+        prompt, output, reads = self.prompt_tokens, self.completion_tokens, self.cache_read_input_tokens
+        if min(prompt, output, reads) < 0:
+            return None
+        if reads:
+            # Some SDKs report reads within prompt_tokens and others separately.
+            # Use the exported total, not total_tokens (which may be synthesized).
+            if self.cached_total_tokens == prompt + output:
+                prompt -= reads
+            elif self.cached_total_tokens != prompt + output + reads:
+                return None
+            if prompt < 0:
+                return None
+
+        tier = attrs.get("gen_ai.response.service_tier") or attrs.get("gen_ai.openai.response.service_tier")
+        if tier is not None and not isinstance(tier, str):
+            return None
+        bill = row.cost_usage(
+            llm_prices.Usage(input=prompt, output=output, cache_read=reads),
+            tier=None if tier == "default" else tier,
+            exact=True,
+        )
+        if bill is None:
+            return None
+        return bill.input + bill.cache_read, bill.output
+
+    @cached_property
     def prompt_cost(self) -> Decimal:
         """The cost of the prompt based on the tokens and model used."""
-        # TODO we need to incorporate cached tokens where they apply.
         if self.cached_prompt_cost is not None:
             # precalculated cost from the collector
             return self.cached_prompt_cost
 
+        if self._span_estimate is not None:
+            return self._span_estimate[0]
         return self._calculate_cost(self.prompt_tokens, "input")
 
     @cached_property
@@ -274,6 +343,8 @@ class SpanMetricsMixin(ClickhouseModel):
             # precalculated cost from the collector
             return self.cached_completion_cost
 
+        if self._span_estimate is not None:
+            return self._span_estimate[1]
         return self._calculate_cost(self.completion_tokens, "output")
 
     @property
@@ -294,7 +365,7 @@ class SpanMetricsMixin(ClickhouseModel):
             completion_cost = costs.calculate_cost_by_tokens(tokens, self.model_for_cost, direction)
         except Exception:
             # tokencost has no row for this model; without a fallback the span was booked at $0.
-            rate = _llm_prices_rate(self.model_for_cost, direction)
+            rate = _llm_prices_rate(self.model_for_cost, direction, getattr(self, "span_attributes", None))
             return rate * tokens if rate is not None else Decimal(0)
 
         if not completion_cost:
