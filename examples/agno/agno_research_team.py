@@ -168,7 +168,6 @@ def demonstrate_research_team():
         # Create collaborative team with advanced features
         agent_team = Team(
             name="Discussion Team",
-            mode="collaborate",
             model=OpenAIChat("gpt-4o"),
             members=[
                 reddit_researcher,
