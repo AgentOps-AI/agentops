@@ -71,7 +71,6 @@ def demonstrate_basic_agents():
         # The "coordinate" mode allows agents to work together and share information
         team = Team(
             name="News and Weather Team",
-            mode="coordinate",  # Agents will coordinate their responses
             members=[news_agent, weather_agent],
         )
 
