@@ -67,7 +67,7 @@ class CacheWorkflow(Workflow):
             message: The input query to process
 
         Yields:
-            RunResponse: Streamed response chunks
+            RunOutput: Streamed response chunks
         """
         logger.info(f"Checking cache for '{message}'")
 
@@ -100,11 +100,11 @@ def demonstrate_workflows():
     try:
         workflow = CacheWorkflow()
 
-        response: Iterator[RunResponse] = workflow.run(message="Tell me a joke.")
+        response: Iterator[RunOutput] = workflow.run(message="Tell me a joke.")
 
         pprint_run_response(response, markdown=True, show_time=True)
 
-        response: Iterator[RunResponse] = workflow.run(message="Tell me a joke.")
+        response: Iterator[RunOutput] = workflow.run(message="Tell me a joke.")
 
         pprint_run_response(response, markdown=True, show_time=True)
 
