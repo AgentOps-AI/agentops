@@ -610,6 +610,7 @@ class ResponsesAPIStreamWrapper:
         self._usage = None
         self._output_items = []
         self._current_function_args = ""
+        self._finalized = False
 
         # Make sure the span is attached to the current context
         current_context = context_api.get_current()
@@ -645,8 +646,7 @@ class ResponsesAPIStreamWrapper:
                 try:
                     event = next(self._stream)
                 except StopIteration:
-                    self._finalize_stream()
-                    raise StopAsyncIteration
+                    raise StopAsyncIteration from None
 
             self._process_event(event)
             return event
@@ -745,6 +745,9 @@ class ResponsesAPIStreamWrapper:
 
     def _finalize_stream(self) -> None:
         """Finalize the Responses API stream."""
+        if self._finalized:
+            return
+        self._finalized = True
         total_time = time.time() - self._start_time
 
         # Aggregate different types of content
