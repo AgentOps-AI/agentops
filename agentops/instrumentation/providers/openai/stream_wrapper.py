@@ -36,6 +36,12 @@ def _record_chat_choices(span: Span, content_chunks: dict[int, list[str]], finis
     return content_length
 
 
+def _all_choices_finished(request_kwargs: dict, finish_reasons: dict[int, str]) -> bool:
+    """A consumer may exit on the last finish reason without reading the stream sentinel."""
+    count = request_kwargs.get("n") or 1
+    return len(finish_reasons) == count and all(i in finish_reasons for i in range(count))
+
+
 class OpenaiStreamWrapper:
     """Wrapper for OpenAI Chat Completions streaming responses.
 
@@ -79,6 +85,8 @@ class OpenaiStreamWrapper:
 
     def __next__(self) -> Any:
         """Process the next chunk from the stream."""
+        if self._token is None:
+            raise StopIteration
         try:
             chunk = next(self._stream)
             self._process_chunk(chunk)
@@ -93,12 +101,18 @@ class OpenaiStreamWrapper:
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         """Clean up on context manager exit."""
+        if self._token is None:
+            return False
         if exc_type is not None:
             self._span.record_exception(exc_val)
             self._span.set_status(Status(StatusCode.ERROR, str(exc_val)))
+        elif _all_choices_finished(self._request_kwargs, self._finish_reasons):
+            self._finalize_stream()
+            return False
 
         self._span.end()
         context_api.detach(self._token)
+        self._token = None
         return False
 
     def _process_chunk(self, chunk: Any) -> None:
@@ -238,6 +252,7 @@ class OpenaiStreamWrapper:
         self._span.set_status(Status(StatusCode.OK))
         self._span.end()
         context_api.detach(self._token)
+        self._token = None
 
 
 class OpenAIAsyncStreamWrapper:
@@ -274,6 +289,8 @@ class OpenAIAsyncStreamWrapper:
 
     async def __anext__(self) -> Any:
         """Process the next chunk from the async stream."""
+        if self._token is None:
+            raise StopAsyncIteration
         try:
             if not hasattr(self, "_aiter_debug_logged"):
                 self._aiter_debug_logged = True
@@ -293,6 +310,7 @@ class OpenAIAsyncStreamWrapper:
             self._span.set_status(Status(StatusCode.ERROR, str(e)))
             self._span.end()
             context_api.detach(self._token)
+            self._token = None
             raise
 
     async def __aenter__(self):
@@ -301,12 +319,18 @@ class OpenAIAsyncStreamWrapper:
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         """Clean up on async context manager exit."""
+        if self._token is None:
+            return False
         if exc_type is not None:
             self._span.record_exception(exc_val)
             self._span.set_status(Status(StatusCode.ERROR, str(exc_val)))
+        elif _all_choices_finished(self._request_kwargs, self._finish_reasons):
+            self._finalize_stream()
+            return False
 
         self._span.end()
         context_api.detach(self._token)
+        self._token = None
         return False
 
     def _process_chunk(self, chunk: Any) -> None:
@@ -446,6 +470,7 @@ class OpenAIAsyncStreamWrapper:
         self._span.set_status(Status(StatusCode.OK))
         self._span.end()
         context_api.detach(self._token)
+        self._token = None
 
 
 @_with_tracer_wrapper
