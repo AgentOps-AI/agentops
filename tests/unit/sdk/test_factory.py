@@ -45,6 +45,33 @@ class TestFactoryModule:
 
         assert test_function() == "test"
 
+    @pytest.mark.asyncio
+    async def test_class_runs_before_tracer_initialization_and_traces_afterward(self, instrumentation, monkeypatch):
+        calls = []
+
+        with monkeypatch.context() as state:
+            state.setattr(tracer, "_initialized", False)
+
+            @create_entity_decorator(SpanKind.AGENT)
+            class OptionalAgent:
+                def __init__(self, value):
+                    calls.append(value)
+                    self.value = value
+
+            instance = OptionalAgent(value=7)
+            assert instance.value == 7
+            async with instance as entered:
+                assert entered is instance
+            assert not instrumentation.get_finished_spans()
+
+        async with OptionalAgent(8) as entered:
+            assert entered.value == 8
+
+        assert calls == [7, 8]
+        spans = instrumentation.get_finished_spans()
+        assert len(spans) == 1
+        assert spans[0].name == "OptionalAgent.agent"
+
     def test_class_decoration_basic(self, instrumentation: InstrumentationTester):
         """Test basic class decoration functionality."""
         decorator = create_entity_decorator("test_kind")
