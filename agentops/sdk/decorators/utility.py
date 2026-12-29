@@ -41,12 +41,13 @@ def _process_sync_generator(span: trace.Span, generator: types.GeneratorType):
     context_api.attach(trace.set_span_in_context(span))
 
     # Yield from the generator while maintaining span context
-    yield from generator
+    result = yield from generator
 
     # End the span when generator is exhausted
     span.end()
     # No detach because of OpenTelemetry issue #2606
     # Context will be detached during garbage collection
+    return result
 
 
 async def _process_async_generator(span: trace.Span, context_token: Any, generator: types.AsyncGeneratorType):

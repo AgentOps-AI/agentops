@@ -1,12 +1,37 @@
 from typing import AsyncGenerator
 import asyncio
 import pytest
+from opentelemetry import context as context_api
 
 from agentops.sdk.decorators import agent, operation, session, workflow, task, tool
 from agentops.semconv import SpanKind
 from agentops.semconv.span_attributes import SpanAttributes
 from tests.unit.sdk.instrumentation_tester import InstrumentationTester
 from agentops.sdk.decorators.factory import create_entity_decorator
+
+
+@pytest.mark.parametrize("entity_kind", [SpanKind.TASK, SpanKind.SESSION])
+def test_sync_generator_preserves_return_value(instrumentation: InstrumentationTester, entity_kind):
+    result = {"answer": 42}
+    context_token = context_api.attach(context_api.get_current())
+    try:
+
+        @create_entity_decorator(entity_kind)
+        def stream():
+            received = yield "first"
+            return received
+
+        generator = stream()
+        assert next(generator) == "first"
+        with pytest.raises(StopIteration) as completed:
+            generator.send(result)
+
+        assert completed.value.value is result
+        spans = instrumentation.get_finished_spans()
+        assert len(spans) == 1
+        assert spans[0].name == f"stream.{entity_kind}"
+    finally:
+        context_api.detach(context_token)
 
 
 class TestSpanNesting:
