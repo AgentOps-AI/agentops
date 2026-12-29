@@ -114,6 +114,12 @@ def generate_content_stream_wrapper(tracer, wrapped, instance, args, kwargs):
                         span.set_attribute(SpanAttributes.LLM_USAGE_TOTAL_TOKENS, metadata.total_token_count)
 
                 span.set_status(Status(StatusCode.OK))
+            except GeneratorExit:
+                # Forward early closure while the SDK stream is suspended at a yield.
+                close = getattr(stream, "close", None)
+                if callable(close):
+                    close()
+                raise
             except Exception as e:
                 span.record_exception(e)
                 span.set_attribute(CoreAttributes.ERROR_MESSAGE, str(e))
@@ -219,6 +225,12 @@ async def generate_content_stream_async_wrapper(tracer, wrapped, instance, args,
                         span.set_attribute(SpanAttributes.LLM_USAGE_TOTAL_TOKENS, metadata.total_token_count)
 
                 span.set_status(Status(StatusCode.OK))
+            except GeneratorExit:
+                # Forward early closure while the SDK stream is suspended at a yield.
+                aclose = getattr(stream, "aclose", None)
+                if callable(aclose):
+                    await aclose()
+                raise
             except Exception as e:
                 span.record_exception(e)
                 span.set_attribute(CoreAttributes.ERROR_MESSAGE, str(e))
