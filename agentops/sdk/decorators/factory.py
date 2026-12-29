@@ -67,11 +67,16 @@ def create_entity_decorator(entity_kind: str) -> Callable[..., Any]:
 
                 def __del__(self):
                     """Ensure span is properly ended when object is destroyed."""
-                    if hasattr(self, "_agentops_span_context_manager") and self._agentops_span_context_manager:
-                        try:
-                            self._agentops_span_context_manager.__exit__(None, None, None)
-                        except Exception:
-                            pass
+                    try:
+                        original_del = getattr(super(), "__del__", None)
+                        if original_del is not None:
+                            original_del()
+                    finally:
+                        if hasattr(self, "_agentops_span_context_manager") and self._agentops_span_context_manager:
+                            try:
+                                self._agentops_span_context_manager.__exit__(None, None, None)
+                            except Exception:
+                                pass
 
                 async def __aenter__(self) -> "WrappedClass":
                     if hasattr(self, "_agentops_active_span") and self._agentops_active_span is not None:
