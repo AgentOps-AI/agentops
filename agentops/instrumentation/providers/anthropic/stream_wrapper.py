@@ -6,6 +6,7 @@ It instruments streams to collect telemetry data for monitoring and analysis.
 """
 
 import logging
+from contextlib import contextmanager
 from typing import TypeVar
 
 from opentelemetry import context as context_api
@@ -23,6 +24,23 @@ from agentops.instrumentation.providers.anthropic.event_handler_wrapper import E
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+
+
+@contextmanager
+def _trace_stream_entry(span):
+    """Finish the span on entry failure, when the manager's exit hook will not run."""
+    try:
+        yield
+    except BaseException as error:
+        try:
+            span.record_exception(error)
+            span.set_attribute(CoreAttributes.ERROR_MESSAGE, str(error))
+            span.set_attribute(CoreAttributes.ERROR_TYPE, type(error).__name__)
+        except Exception:
+            logger.debug("Failed to record stream entry error", exc_info=True)
+        finally:
+            span.end()
+        raise
 
 
 @_with_tracer_wrapper
@@ -87,7 +105,8 @@ def messages_stream_wrapper(tracer, wrapped, instance, args, kwargs):
                 Returns:
                     The original stream with instrumentation added
                 """
-                self.stream = self.original_manager.__enter__()
+                with _trace_stream_entry(span):
+                    self.stream = self.original_manager.__enter__()
 
                 try:
                     stream_attributes = get_stream_attributes(self.stream)
@@ -327,7 +346,8 @@ def messages_stream_async_wrapper(tracer, wrapped, instance, args, kwargs):
                     Returns:
                         The original stream with instrumentation added
                     """
-                    self.stream = await self.original_manager.__aenter__()
+                    with _trace_stream_entry(span):
+                        self.stream = await self.original_manager.__aenter__()
 
                     try:
                         stream_attributes = get_stream_attributes(self.stream)
