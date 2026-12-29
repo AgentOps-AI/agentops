@@ -56,6 +56,9 @@ def create_entity_decorator(entity_kind: str) -> Callable[..., Any]:
             # For SpanKind.SESSION, this creates a span for __init__ or async context, not instance lifetime.
             class WrappedClass(wrapped):
                 def __init__(self, *args: Any, **kwargs: Any):
+                    if not tracer.initialized:
+                        super().__init__(*args, **kwargs)
+                        return
                     op_name = name or wrapped.__name__
                     self._agentops_span_context_manager = _create_as_current_span(op_name, entity_kind, version)
                     self._agentops_active_span = self._agentops_span_context_manager.__enter__()
@@ -74,6 +77,8 @@ def create_entity_decorator(entity_kind: str) -> Callable[..., Any]:
                             pass
 
                 async def __aenter__(self) -> "WrappedClass":
+                    if not tracer.initialized:
+                        return self
                     if hasattr(self, "_agentops_active_span") and self._agentops_active_span is not None:
                         return self
                     op_name = name or wrapped.__name__
