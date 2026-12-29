@@ -1,6 +1,7 @@
 import inspect
 import functools
 import asyncio
+import sys
 from typing import Any, Dict, Callable, Optional, Union
 
 
@@ -73,23 +74,41 @@ def create_entity_decorator(entity_kind: str) -> Callable[..., Any]:
                         except Exception:
                             pass
 
-                async def __aenter__(self) -> "WrappedClass":
-                    if hasattr(self, "_agentops_active_span") and self._agentops_active_span is not None:
-                        return self
-                    op_name = name or wrapped.__name__
-                    self._agentops_span_context_manager = _create_as_current_span(op_name, entity_kind, version)
-                    self._agentops_active_span = self._agentops_span_context_manager.__enter__()
-                    return self
-
-                async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
-                    if hasattr(self, "_agentops_active_span") and hasattr(self, "_agentops_span_context_manager"):
+                async def __aenter__(self) -> Any:
+                    if getattr(self, "_agentops_active_span", None) is None:
+                        op_name = name or wrapped.__name__
+                        self._agentops_span_context_manager = _create_as_current_span(op_name, entity_kind, version)
+                        self._agentops_active_span = self._agentops_span_context_manager.__enter__()
+                    try:
+                        original_enter = getattr(super(), "__aenter__", None)
+                        return await original_enter() if original_enter is not None else self
+                    except BaseException:
                         try:
-                            _record_entity_output(self._agentops_active_span, self)
-                        except Exception as e:
-                            logger.warning(f"Failed to record entity output for class instance: {e}")
-                        self._agentops_span_context_manager.__exit__(exc_type, exc_val, exc_tb)
-                        self._agentops_span_context_manager = None
-                        self._agentops_active_span = None
+                            self._agentops_span_context_manager.__exit__(*sys.exc_info())
+                        finally:
+                            self._agentops_span_context_manager = None
+                            self._agentops_active_span = None
+                        raise
+
+                async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> Any:
+                    try:
+                        original_exit = getattr(super(), "__aexit__", None)
+                        if original_exit is not None:
+                            return await original_exit(exc_type, exc_val, exc_tb)
+                    except BaseException:
+                        exc_type, exc_val, exc_tb = sys.exc_info()
+                        raise
+                    finally:
+                        if getattr(self, "_agentops_span_context_manager", None) is not None:
+                            try:
+                                try:
+                                    _record_entity_output(self._agentops_active_span, self)
+                                except Exception as e:
+                                    logger.warning(f"Failed to record entity output for class instance: {e}")
+                                self._agentops_span_context_manager.__exit__(exc_type, exc_val, exc_tb)
+                            finally:
+                                self._agentops_span_context_manager = None
+                                self._agentops_active_span = None
 
             WrappedClass.__name__ = wrapped.__name__
             WrappedClass.__qualname__ = wrapped.__qualname__
