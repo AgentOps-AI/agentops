@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from unittest.mock import MagicMock
 from opentelemetry.trace import SpanKind
@@ -83,6 +85,40 @@ def test_stream_error_handling(mock_tracer):
     span.set_attribute.assert_any_call(CoreAttributes.ERROR_MESSAGE, "Test error")
     span.set_attribute.assert_any_call(CoreAttributes.ERROR_TYPE, "Exception")
     span.end.assert_called()
+
+
+def test_sync_stream_entry_failure_ends_span(mock_tracer, mock_stream_manager):
+    error = RuntimeError("stream failed to open")
+    mock_stream_manager.__enter__.side_effect = error
+    wrapper = messages_stream_wrapper(mock_tracer)
+    manager = wrapper(MagicMock(return_value=mock_stream_manager), None, [], {})
+
+    with pytest.raises(RuntimeError) as raised, manager:
+        pytest.fail("stream should not open")
+
+    assert raised.value is error
+    mock_stream_manager.__exit__.assert_not_called()
+    span = mock_tracer.start_span.return_value
+    span.record_exception.assert_called_once_with(error)
+    span.end.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [RuntimeError("stream failed to open"), asyncio.CancelledError()])
+async def test_async_stream_entry_failure_ends_span(mock_tracer, mock_async_stream_manager, error):
+    mock_async_stream_manager.__aenter__.side_effect = error
+    wrapper = messages_stream_async_wrapper(mock_tracer)
+    manager = wrapper(MagicMock(return_value=mock_async_stream_manager), None, [], {})
+
+    with pytest.raises(type(error)) as raised:
+        async with manager:
+            pytest.fail("stream should not open")
+
+    assert raised.value is error
+    mock_async_stream_manager.__aexit__.assert_not_called()
+    span = mock_tracer.start_span.return_value
+    span.record_exception.assert_called_once_with(error)
+    span.end.assert_called_once_with()
 
 
 def test_stream_with_event_handler(mock_tracer, mock_stream_manager, mock_event_handler):
