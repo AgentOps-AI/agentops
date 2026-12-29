@@ -169,6 +169,79 @@ class TestFactoryModule:
         # The current implementation creates a span for __init__ and another for the async context
         assert len(spans) == 2
 
+    @pytest.mark.parametrize("body_fails,suppress", [(False, False), (True, False), (True, True)])
+    def test_class_preserves_inherited_async_context_manager(self, instrumentation, tmp_path, body_fails, suppress):
+        failure = ValueError("operation failed")
+        observed = []
+        path = tmp_path / "agent.txt"
+
+        class FileOwner:
+            async def __aenter__(self):
+                self.resource = path.open("w")
+                return self.resource
+
+            async def __aexit__(self, exc_type, exc_val, exc_tb):
+                observed.append((exc_type, exc_val, exc_tb))
+                self.resource.close()
+                return suppress
+
+        @create_entity_decorator(SpanKind.AGENT)
+        class FileAgent(FileOwner):
+            pass
+
+        instances = []
+
+        async def run():
+            instance = FileAgent()
+            instances.append(instance)
+            async with instance as resource:
+                resource.write("saved")
+                if body_fails:
+                    raise failure
+
+        if not body_fails or suppress:
+            asyncio.run(run())
+        else:
+            with pytest.raises(ValueError) as caught:
+                asyncio.run(run())
+            assert caught.value is failure
+
+        assert instances[0].resource.closed
+        assert path.read_text() == "saved"
+        assert observed[0][:2] == ((ValueError, failure) if body_fails else (None, None))
+        assert (observed[0][2] is not None) == body_fails
+        assert len(instrumentation.get_finished_spans()) == 1
+
+    @pytest.mark.parametrize("phase", ["enter", "exit"])
+    def test_class_ends_span_when_original_async_context_method_fails(self, instrumentation, phase):
+        failure = RuntimeError("context method failed")
+        calls = []
+
+        @create_entity_decorator(SpanKind.AGENT)
+        class FailingAgent:
+            async def __aenter__(self):
+                calls.append("enter")
+                if phase == "enter":
+                    raise failure
+                return self
+
+            async def __aexit__(self, exc_type, exc_val, exc_tb):
+                calls.append("exit")
+                raise failure
+
+        async def run():
+            async with FailingAgent():
+                pass
+
+        with pytest.raises(RuntimeError) as caught:
+            asyncio.run(run())
+
+        assert caught.value is failure
+        assert calls == (["enter"] if phase == "enter" else ["enter", "exit"])
+        spans = instrumentation.get_finished_spans()
+        assert len(spans) == 1
+        assert spans[0].status.status_code.name == "ERROR"
+
     def test_sync_function_decoration(self, instrumentation: InstrumentationTester):
         """Test synchronous function decoration."""
         decorator = create_entity_decorator("test_kind")
