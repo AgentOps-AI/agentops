@@ -1,5 +1,6 @@
 from typing import AsyncGenerator
 import asyncio
+import gc
 import pytest
 
 from agentops.sdk.decorators import agent, operation, session, workflow, task, tool
@@ -11,6 +12,30 @@ from agentops.sdk.decorators.factory import create_entity_decorator
 
 class TestSpanNesting:
     """Tests for proper nesting of spans in the tracing hierarchy."""
+
+    def test_decorated_class_preserves_inherited_resource_cleanup(self, instrumentation, tmp_path):
+        """Decorating an agent must not bypass the class's resource finalizer."""
+
+        class ResourceOwner:
+            def __init__(self, resource):
+                self.resource = resource
+
+            def __del__(self):
+                self.resource.close()
+
+        @agent
+        class FileAgent(ResourceOwner):
+            pass
+
+        with (tmp_path / "agent.txt").open("w") as resource:
+            instance = FileAgent(resource)
+            del instance
+            gc.collect()
+
+            assert resource.closed
+            spans = instrumentation.get_finished_spans()
+            assert len(spans) == 1
+            assert spans[0].name == "FileAgent.agent"
 
     def test_operation_nests_under_agent(self, instrumentation: InstrumentationTester):
         """Test that operation spans are properly nested under their agent spans."""
