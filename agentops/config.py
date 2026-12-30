@@ -33,6 +33,25 @@ class ConfigDict(TypedDict):
     log_session_replay_url: Optional[bool]
 
 
+def _configured_interval(value: Optional[int], env_var: str) -> Optional[int]:
+    """Return an explicitly configured interval, not a silently substituted default."""
+    if value is not None:
+        return value
+    try:
+        return int(os.environ[env_var])
+    except (KeyError, ValueError):
+        return None
+
+
+def _resolve_export_flush_interval(max_wait_time: Optional[int], export_flush_interval: Optional[int]) -> int:
+    # The newer setting wins; the legacy setting is a fallback only when explicitly provided.
+    if export_flush_interval is not None:
+        return export_flush_interval
+    if max_wait_time is not None:
+        return max_wait_time
+    return 1000
+
+
 @dataclass
 class Config:
     api_key: Optional[str] = field(
@@ -50,13 +69,13 @@ class Config:
         metadata={"description": "Dashboard URL for the AgentOps application"},
     )
 
-    max_wait_time: int = field(
-        default_factory=lambda: get_env_int("AGENTOPS_MAX_WAIT_TIME", 5000),
-        metadata={"description": "Maximum time in milliseconds to wait for API responses"},
+    max_wait_time: Optional[int] = field(
+        default=None,
+        metadata={"description": "Legacy maximum time in milliseconds before flushing telemetry"},
     )
 
-    export_flush_interval: int = field(
-        default_factory=lambda: get_env_int("AGENTOPS_EXPORT_FLUSH_INTERVAL", 1000),
+    export_flush_interval: Optional[int] = field(
+        default=None,
         metadata={"description": "Time interval in milliseconds between automatic exports of telemetry data"},
     )
 
@@ -135,6 +154,15 @@ class Config:
         default_factory=lambda: None, metadata={"description": "Custom span processor for OpenTelemetry trace data"}
     )
 
+    _explicit_export_flush_interval: bool = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        max_wait_time = _configured_interval(self.max_wait_time, "AGENTOPS_MAX_WAIT_TIME")
+        export_flush_interval = _configured_interval(self.export_flush_interval, "AGENTOPS_EXPORT_FLUSH_INTERVAL")
+        self._explicit_export_flush_interval = export_flush_interval is not None
+        self.export_flush_interval = _resolve_export_flush_interval(max_wait_time, export_flush_interval)
+        self.max_wait_time = 5000 if max_wait_time is None else max_wait_time
+
     def configure(
         self,
         api_key: Optional[str] = None,
@@ -184,7 +212,10 @@ class Config:
             self.max_wait_time = max_wait_time
 
         if export_flush_interval is not None:
+            self._explicit_export_flush_interval = True
             self.export_flush_interval = export_flush_interval
+        elif max_wait_time is not None and not self._explicit_export_flush_interval:
+            self.export_flush_interval = _resolve_export_flush_interval(max_wait_time, None)
 
         if max_queue_size is not None:
             self.max_queue_size = max_queue_size

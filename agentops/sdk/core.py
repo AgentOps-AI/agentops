@@ -13,6 +13,7 @@ from opentelemetry.sdk.trace import TracerProvider, Span
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry import context as context_api
 
+from agentops.config import _resolve_export_flush_interval
 from agentops.exceptions import AgentOpsClientNotInitializedException
 from agentops.logging import logger, setup_print_logger
 from agentops.sdk.processors import InternalSpanProcessor
@@ -81,8 +82,8 @@ def setup_telemetry(
     exporter_endpoint: str = "https://otlp.agentops.ai/v1/traces",
     metrics_endpoint: str = "https://otlp.agentops.ai/v1/metrics",
     max_queue_size: int = 512,
-    max_wait_time: int = 5000,
-    export_flush_interval: int = 1000,
+    max_wait_time: Optional[int] = None,
+    export_flush_interval: Optional[int] = None,
     jwt_provider: Optional[Callable[[], Optional[str]]] = None,
 ) -> tuple[TracerProvider, MeterProvider]:
     """
@@ -94,8 +95,9 @@ def setup_telemetry(
         exporter_endpoint: Endpoint for the span exporter
         metrics_endpoint: Endpoint for the metrics exporter
         max_queue_size: Maximum number of spans to queue before forcing a flush
-        max_wait_time: Maximum time in milliseconds to wait before flushing
-        export_flush_interval: Time interval in milliseconds between automatic exports of telemetry data
+        max_wait_time: Legacy interval in milliseconds before flushing, used when export_flush_interval is omitted
+        export_flush_interval: Time interval in milliseconds between automatic exports of telemetry data;
+            defaults to 1000 when neither interval is provided
         jwt_provider: Function that returns the current JWT token
 
     Returns:
@@ -120,7 +122,7 @@ def setup_telemetry(
     processor = BatchSpanProcessor(
         exporter,
         max_export_batch_size=max_queue_size,
-        schedule_delay_millis=export_flush_interval,
+        schedule_delay_millis=_resolve_export_flush_interval(max_wait_time, export_flush_interval),
     )
     provider.add_span_processor(processor)
     internal_processor = InternalSpanProcessor()  # Catches spans for AgentOps on-terminal printing
@@ -197,8 +199,11 @@ class TracingCore:
         kwargs.setdefault("exporter_endpoint", "https://otlp.agentops.ai/v1/traces")
         kwargs.setdefault("metrics_endpoint", "https://otlp.agentops.ai/v1/metrics")
         kwargs.setdefault("max_queue_size", 512)
-        kwargs.setdefault("max_wait_time", 5000)
-        kwargs.setdefault("export_flush_interval", 1000)
+        configured_wait = kwargs.get("max_wait_time")
+        kwargs["export_flush_interval"] = _resolve_export_flush_interval(
+            configured_wait, kwargs.get("export_flush_interval")
+        )
+        kwargs["max_wait_time"] = 5000 if configured_wait is None else configured_wait
 
         # Create a TracingConfig from kwargs with proper defaults
         config: TracingConfig = {
@@ -361,8 +366,8 @@ class TracingCore:
                     "processor": getattr(config_obj, "processor", None),
                     "exporter_endpoint": getattr(config_obj, "exporter_endpoint", None),
                     "max_queue_size": getattr(config_obj, "max_queue_size", 512),
-                    "max_wait_time": getattr(config_obj, "max_wait_time", 5000),
-                    "export_flush_interval": getattr(config_obj, "export_flush_interval", 1000),
+                    "max_wait_time": getattr(config_obj, "max_wait_time", None),
+                    "export_flush_interval": getattr(config_obj, "export_flush_interval", None),
                     "api_key": getattr(config_obj, "api_key", None),
                     "project_id": getattr(config_obj, "project_id", None),
                     "endpoint": getattr(config_obj, "endpoint", None),
