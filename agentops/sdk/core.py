@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import atexit
 import threading
-from typing import Optional, Any, Dict, Union, Callable
+from typing import Optional, Any, Dict, Union, Callable, cast
 
 from opentelemetry import metrics, trace
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
@@ -13,7 +13,7 @@ from opentelemetry.sdk.trace import TracerProvider, Span
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry import context as context_api
 
-from agentops.config import _resolve_export_flush_interval
+from agentops.config import Config, _resolve_export_flush_interval
 from agentops.exceptions import AgentOpsClientNotInitializedException
 from agentops.logging import logger, setup_print_logger
 from agentops.sdk.processors import InternalSpanProcessor
@@ -75,6 +75,10 @@ class TraceContext:
 
 # get_imported_libraries moved to agentops.helpers.system
 
+# Omission means resolve the legacy/default interval; explicit None historically
+# let OpenTelemetry read OTEL_BSP_SCHEDULE_DELAY (or use its own default).
+_OMITTED_EXPORT_INTERVAL = object()
+
 
 def setup_telemetry(
     service_name: str = "agentops",
@@ -83,7 +87,7 @@ def setup_telemetry(
     metrics_endpoint: str = "https://otlp.agentops.ai/v1/metrics",
     max_queue_size: int = 512,
     max_wait_time: Optional[int] = None,
-    export_flush_interval: Optional[int] = None,
+    export_flush_interval: Optional[int] = cast(Optional[int], _OMITTED_EXPORT_INTERVAL),
     jwt_provider: Optional[Callable[[], Optional[str]]] = None,
 ) -> tuple[TracerProvider, MeterProvider]:
     """
@@ -97,7 +101,7 @@ def setup_telemetry(
         max_queue_size: Maximum number of spans to queue before forcing a flush
         max_wait_time: Legacy interval in milliseconds before flushing, used when export_flush_interval is omitted
         export_flush_interval: Time interval in milliseconds between automatic exports of telemetry data;
-            defaults to 1000 when neither interval is provided
+            defaults to 1000 when neither interval is provided. An explicit None delegates the delay to OpenTelemetry.
         jwt_provider: Function that returns the current JWT token
 
     Returns:
@@ -122,7 +126,11 @@ def setup_telemetry(
     processor = BatchSpanProcessor(
         exporter,
         max_export_batch_size=max_queue_size,
-        schedule_delay_millis=_resolve_export_flush_interval(max_wait_time, export_flush_interval),
+        schedule_delay_millis=(
+            _resolve_export_flush_interval(max_wait_time, None)
+            if export_flush_interval is _OMITTED_EXPORT_INTERVAL
+            else export_flush_interval
+        ),
     )
     provider.add_span_processor(processor)
     internal_processor = InternalSpanProcessor()  # Catches spans for AgentOps on-terminal printing
@@ -200,10 +208,9 @@ class TracingCore:
         kwargs.setdefault("metrics_endpoint", "https://otlp.agentops.ai/v1/metrics")
         kwargs.setdefault("max_queue_size", 512)
         configured_wait = kwargs.get("max_wait_time")
-        kwargs["export_flush_interval"] = _resolve_export_flush_interval(
-            configured_wait, kwargs.get("export_flush_interval")
-        )
-        kwargs["max_wait_time"] = 5000 if configured_wait is None else configured_wait
+        if "export_flush_interval" not in kwargs:
+            kwargs["export_flush_interval"] = _resolve_export_flush_interval(configured_wait, None)
+        kwargs.setdefault("max_wait_time", 5000)
 
         # Create a TracingConfig from kwargs with proper defaults
         config: TracingConfig = {
@@ -374,6 +381,18 @@ class TracingCore:
                 }.items()
                 if v is not None
             }
+        # A Config object retains whether its effective export interval was
+        # derived from the legacy setting. A legacy kwarg can override such a
+        # derived value; numeric dictionary snapshots are explicit inputs.
+        if isinstance(config_obj, Config):
+            if getattr(config_obj, "_explicit_export_flush_interval", True):
+                # Preserve an explicit None delegation in the object path as
+                # well as in Config.dict().
+                if config_obj.export_flush_interval is None:
+                    tracing_kwargs["export_flush_interval"] = None
+            elif kwargs.get("max_wait_time") is not None and "export_flush_interval" not in kwargs:
+                tracing_kwargs.pop("export_flush_interval", None)
+
         # Update with any additional kwargs
         tracing_kwargs.update(kwargs)
 

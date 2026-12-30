@@ -181,7 +181,8 @@ def configure(**kwargs):
             - api_key: API Key for AgentOps services
             - endpoint: The endpoint for the AgentOps service
             - app_url: The dashboard URL for the AgentOps app
-            - max_wait_time: Maximum time to wait in milliseconds before flushing the queue
+            - max_wait_time: Legacy telemetry flush interval when export_flush_interval is not explicitly configured
+            - export_flush_interval: Telemetry flush interval; takes precedence over max_wait_time
             - max_queue_size: Maximum size of the event queue
             - default_tags: Default tags for the sessions
             - instrument_llm_calls: Whether to instrument LLM calls
@@ -202,6 +203,7 @@ def configure(**kwargs):
         "endpoint",
         "app_url",
         "max_wait_time",
+        "export_flush_interval",
         "max_queue_size",
         "default_tags",
         "instrument_llm_calls",
