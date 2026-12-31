@@ -153,7 +153,7 @@ def get_chat_completions_attributes(response: Dict[str, Any]) -> Dict[str, Any]:
             content = message["content"] if message["content"] is not None else ""
             result[MessageAttributes.COMPLETION_CONTENT.format(i=i)] = content
 
-        if "tool_calls" in message and message["tool_calls"] is not None:
+        if message.get("tool_calls"):
             tool_calls = message["tool_calls"]
             for j, tool_call in enumerate(tool_calls):
                 if "function" in tool_call:
@@ -164,9 +164,10 @@ def get_chat_completions_attributes(response: Dict[str, Any]) -> Dict[str, Any]:
                         "arguments"
                     )
 
-        if "function_call" in message and message["function_call"] is not None:
+        elif message.get("function_call") is not None:
+            # Legacy messages carry a single function call per choice.
             function_call = message["function_call"]
-            result[MessageAttributes.COMPLETION_TOOL_CALL_NAME.format(i=i)] = function_call.get("name")
-            result[MessageAttributes.COMPLETION_TOOL_CALL_ARGUMENTS.format(i=i)] = function_call.get("arguments")
+            result[MessageAttributes.COMPLETION_TOOL_CALL_NAME.format(i=i, j=0)] = function_call.get("name")
+            result[MessageAttributes.COMPLETION_TOOL_CALL_ARGUMENTS.format(i=i, j=0)] = function_call.get("arguments")
 
     return result

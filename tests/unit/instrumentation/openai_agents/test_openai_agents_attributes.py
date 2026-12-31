@@ -505,6 +505,24 @@ class TestOpenAIAgentsAttributes:
         assert tool_id is not None and len(tool_id) > 0
         assert tool_name is not None and len(tool_name) > 0
 
+    def test_legacy_function_call_is_indexed_within_its_choice(self):
+        function = {"name": "lookup", "arguments": '{"city":"Paris"}'}
+        response = {
+            "choices": [
+                {"message": {"role": "assistant", "content": "Hello"}},
+                {
+                    "finish_reason": "function_call",
+                    "message": {"role": "assistant", "content": None, "function_call": function},
+                },
+            ]
+        }
+
+        attrs = get_chat_completions_attributes(response)
+
+        assert attrs[MessageAttributes.COMPLETION_CONTENT.format(i=0)] == "Hello"
+        assert attrs[MessageAttributes.COMPLETION_TOOL_CALL_NAME.format(i=1, j=0)] == function["name"]
+        assert attrs[MessageAttributes.COMPLETION_TOOL_CALL_ARGUMENTS.format(i=1, j=0)] == function["arguments"]
+
     def test_response_api_attributes_from_fixture(self):
         """Test extraction of attributes from Response API fixture"""
         attrs = get_raw_response_attributes(OPENAI_RESPONSE)
