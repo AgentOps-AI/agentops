@@ -109,7 +109,7 @@ def _create_wrapper(wrap_config: WrapConfig, tracer: Tracer) -> Callable:
         # Skip instrumentation if it's suppressed in the current context
         # TODO I don't understand what this actually does
         if context_api.get_value(_SUPPRESS_INSTRUMENTATION_KEY):
-            return wrapped(*args, **kwargs)
+            return await wrapped(*args, **kwargs)
 
         return_value = None
 

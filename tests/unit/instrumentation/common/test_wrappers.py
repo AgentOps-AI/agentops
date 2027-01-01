@@ -6,7 +6,16 @@ for OpenTelemetry instrumentation, including WrapConfig, _update_span,
 _finish_span_success, _finish_span_error, _create_wrapper, wrap, and unwrap.
 """
 
+import asyncio
+import inspect
+
 import pytest
+from wrapt import FunctionWrapper
+from opentelemetry import context as context_api
+from opentelemetry.instrumentation.utils import _SUPPRESS_INSTRUMENTATION_KEY
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from unittest.mock import MagicMock, patch
 from typing import Dict, Any, Optional, Tuple
 
@@ -371,6 +380,53 @@ class TestWrapUnwrap:
 
             # Verify _unwrap was called correctly
             mock_unwrap.assert_called_once_with("test_package.TestClass", "test_method")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suppressed", [True, False])
+@pytest.mark.parametrize("outcome", ["success", "error", "cancelled"])
+async def test_async_wrapper_preserves_await_semantics(suppressed, outcome):
+    provider = TracerProvider()
+    exporter = InMemorySpanExporter()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    expected = object()
+    error = asyncio.CancelledError() if outcome == "cancelled" else ValueError("provider failure")
+    received = []
+
+    async def operation(value, *, option):
+        await asyncio.sleep(0)
+        received.append((value, option))
+        if outcome != "success":
+            raise error
+        return expected
+
+    config = WrapConfig(
+        trace_name="async.operation",
+        package=__name__,
+        class_name="",
+        method_name="operation",
+        handler=lambda **kwargs: {},
+        is_async=True,
+    )
+    wrapped = FunctionWrapper(operation, _create_wrapper(config, provider.get_tracer(__name__)))
+    token = context_api.attach(context_api.set_value(_SUPPRESS_INSTRUMENTATION_KEY, suppressed))
+    try:
+        if outcome == "success":
+            result = await wrapped("input", option="value")
+            if inspect.iscoroutine(result):
+                result.close()
+            assert result is expected
+        else:
+            with pytest.raises(type(error)) as caught:
+                result = await wrapped("input", option="value")
+                if inspect.iscoroutine(result):
+                    result.close()
+            assert caught.value is error
+        assert received == [("input", "value")]
+        assert len(exporter.get_finished_spans()) == (0 if suppressed else 1)
+    finally:
+        context_api.detach(token)
+        provider.shutdown()
 
 
 if __name__ == "__main__":
