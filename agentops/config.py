@@ -3,7 +3,7 @@ import logging
 import os
 import sys
 from dataclasses import dataclass, field
-from typing import List, Optional, Set, TypedDict, Union
+from typing import Any, List, Optional, Set, TypedDict, Union, cast
 from uuid import UUID
 
 from opentelemetry.sdk.trace import SpanProcessor
@@ -33,8 +33,45 @@ class ConfigDict(TypedDict):
     log_session_replay_url: Optional[bool]
 
 
+# Keep explicit None (OpenTelemetry delegation) distinct from an omitted input.
+_OMITTED_INTERVAL = object()
+
+
+def _configured_interval(value: Optional[int], env_var: str) -> Optional[int]:
+    """Return an explicitly configured interval, not a silently substituted default."""
+    if value is not None:
+        return value
+    try:
+        return int(os.environ[env_var])
+    except (KeyError, ValueError):
+        return None
+
+
+def _resolve_export_flush_interval(max_wait_time: Optional[int], export_flush_interval: Optional[int]) -> int:
+    # The newer setting wins; the legacy setting is a fallback only when explicitly provided.
+    if export_flush_interval is not None:
+        return export_flush_interval
+    # Legacy values were previously ignored by the processor. Do not make
+    # malformed, non-positive values that used to be tolerated fail initialization.
+    if isinstance(max_wait_time, int) and not isinstance(max_wait_time, bool) and max_wait_time > 0:
+        return max_wait_time
+    return 1000
+
+
+class _IntervalProvenance:
+    # Config itself remains a regular dataclass with a public __dict__.
+    # Store only provenance in a slot so neither vars() nor asdict() exposes it.
+    __slots__ = ("_explicit_export_flush_interval",)
+
+    # The legacy picklers cannot derive state for a slotted base. Ask object
+    # for its full dict/slots reduction; the caller still writes its selected
+    # protocol, including 0 or 1. This also retains slots added by subclasses.
+    def __reduce_ex__(self, protocol: int):
+        return super().__reduce_ex__(max(2, protocol))
+
+
 @dataclass
-class Config:
+class Config(_IntervalProvenance):
     api_key: Optional[str] = field(
         default_factory=lambda: os.getenv("AGENTOPS_API_KEY"),
         metadata={"description": "API key for authentication with AgentOps services"},
@@ -50,13 +87,13 @@ class Config:
         metadata={"description": "Dashboard URL for the AgentOps application"},
     )
 
-    max_wait_time: int = field(
-        default_factory=lambda: get_env_int("AGENTOPS_MAX_WAIT_TIME", 5000),
-        metadata={"description": "Maximum time in milliseconds to wait for API responses"},
+    max_wait_time: Optional[int] = field(
+        default_factory=lambda: cast(Optional[int], _OMITTED_INTERVAL),
+        metadata={"description": "Legacy maximum time in milliseconds before flushing telemetry"},
     )
 
-    export_flush_interval: int = field(
-        default_factory=lambda: get_env_int("AGENTOPS_EXPORT_FLUSH_INTERVAL", 1000),
+    export_flush_interval: Optional[int] = field(
+        default_factory=lambda: cast(Optional[int], _OMITTED_INTERVAL),
         metadata={"description": "Time interval in milliseconds between automatic exports of telemetry data"},
     )
 
@@ -134,6 +171,41 @@ class Config:
     processor: Optional[SpanProcessor] = field(
         default_factory=lambda: None, metadata={"description": "Custom span processor for OpenTelemetry trace data"}
     )
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        # Track assignments after the dataclass initializer has set the field.
+        # The provenance is deliberately not a dataclass field: vars() and
+        # asdict() must produce constructor-compatible data without private keys.
+        if name == "export_flush_interval" and name not in self.__dict__:
+            # This field follows max_wait_time in the generated initializer.
+            # Resolve both now, before a subclass's own __post_init__ can run.
+            object.__setattr__(self, name, value)
+            Config._initialize_intervals(self)
+            return
+        if name == "export_flush_interval":
+            object.__setattr__(self, "_explicit_export_flush_interval", True)
+        elif name == "max_wait_time" and not getattr(self, "_explicit_export_flush_interval", True):
+            object.__setattr__(self, "export_flush_interval", _resolve_export_flush_interval(value, None))
+        object.__setattr__(self, name, value)
+
+    def _initialize_intervals(self) -> None:
+        omitted_wait = self.max_wait_time is _OMITTED_INTERVAL
+        omitted_export = self.export_flush_interval is _OMITTED_INTERVAL
+        max_wait_time = _configured_interval(None, "AGENTOPS_MAX_WAIT_TIME") if omitted_wait else self.max_wait_time
+        export_flush_interval = (
+            _configured_interval(None, "AGENTOPS_EXPORT_FLUSH_INTERVAL")
+            if omitted_export
+            else self.export_flush_interval
+        )
+        explicit_export = not omitted_export or export_flush_interval is not None
+        object.__setattr__(self, "_explicit_export_flush_interval", explicit_export)
+        object.__setattr__(
+            self,
+            "export_flush_interval",
+            export_flush_interval if explicit_export else _resolve_export_flush_interval(max_wait_time, None),
+        )
+        # Do not interpret the normalized legacy default (5000) as an explicit interval.
+        object.__setattr__(self, "max_wait_time", 5000 if omitted_wait and max_wait_time is None else max_wait_time)
 
     def configure(
         self,
@@ -241,7 +313,11 @@ class Config:
         #     self.exporter_endpoint = self.endpoint
 
     def dict(self):
-        """Return a dictionary representation of the config"""
+        """Return a snapshot of the effective configuration.
+
+        Reconstructing Config from this numeric snapshot treats its interval as
+        explicitly supplied. Use copy.copy() or copy.deepcopy() to retain interval provenance.
+        """
         return {
             "api_key": self.api_key,
             "endpoint": self.endpoint,

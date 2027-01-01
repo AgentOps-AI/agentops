@@ -104,8 +104,8 @@ def init(
             be read from the AGENTOPS_API_ENDPOINT environment variable. Defaults to 'https://api.agentops.ai'.
         app_url (str, optional): The dashboard URL for the AgentOps app. If none is provided, key will
             be read from the AGENTOPS_APP_URL environment variable. Defaults to 'https://app.agentops.ai'.
-        max_wait_time (int, optional): The maximum time to wait in milliseconds before flushing the queue.
-            Defaults to 5,000 (5 seconds)
+        max_wait_time (int, optional): Legacy interval in milliseconds before flushing telemetry.
+            Used when export_flush_interval is not explicitly provided. When neither is set, the export interval is 1,000 ms.
         max_queue_size (int, optional): The maximum size of the event queue. Defaults to 512.
         tags (List[str], optional): [Deprecated] Use `default_tags` instead.
         default_tags (List[str], optional): Default tags for the sessions that can be used for grouping or sorting later (e.g. ["GPT-4"]).
@@ -181,7 +181,8 @@ def configure(**kwargs):
             - api_key: API Key for AgentOps services
             - endpoint: The endpoint for the AgentOps service
             - app_url: The dashboard URL for the AgentOps app
-            - max_wait_time: Maximum time to wait in milliseconds before flushing the queue
+            - max_wait_time: Legacy telemetry flush interval when export_flush_interval is not explicitly configured
+            - export_flush_interval: Telemetry flush interval; takes precedence over max_wait_time
             - max_queue_size: Maximum size of the event queue
             - default_tags: Default tags for the sessions
             - instrument_llm_calls: Whether to instrument LLM calls
@@ -202,6 +203,7 @@ def configure(**kwargs):
         "endpoint",
         "app_url",
         "max_wait_time",
+        "export_flush_interval",
         "max_queue_size",
         "default_tags",
         "instrument_llm_calls",
