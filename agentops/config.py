@@ -63,6 +63,12 @@ class _IntervalProvenance:
     # Store only provenance in a slot so neither vars() nor asdict() exposes it.
     __slots__ = ("_explicit_export_flush_interval",)
 
+    # The legacy picklers cannot derive state for a slotted base. Ask object
+    # for its full dict/slots reduction; the caller still writes its selected
+    # protocol, including 0 or 1. This also retains slots added by subclasses.
+    def __reduce_ex__(self, protocol: int):
+        return super().__reduce_ex__(max(2, protocol))
+
 
 @dataclass
 class Config(_IntervalProvenance):
@@ -170,13 +176,19 @@ class Config(_IntervalProvenance):
         # Track assignments after the dataclass initializer has set the field.
         # The provenance is deliberately not a dataclass field: vars() and
         # asdict() must produce constructor-compatible data without private keys.
-        if name == "export_flush_interval" and name in self.__dict__:
+        if name == "export_flush_interval" and name not in self.__dict__:
+            # This field follows max_wait_time in the generated initializer.
+            # Resolve both now, before a subclass's own __post_init__ can run.
+            object.__setattr__(self, name, value)
+            Config._initialize_intervals(self)
+            return
+        if name == "export_flush_interval":
             object.__setattr__(self, "_explicit_export_flush_interval", True)
         elif name == "max_wait_time" and not getattr(self, "_explicit_export_flush_interval", True):
             object.__setattr__(self, "export_flush_interval", _resolve_export_flush_interval(value, None))
         object.__setattr__(self, name, value)
 
-    def __post_init__(self) -> None:
+    def _initialize_intervals(self) -> None:
         omitted_wait = self.max_wait_time is _OMITTED_INTERVAL
         omitted_export = self.export_flush_interval is _OMITTED_INTERVAL
         max_wait_time = _configured_interval(None, "AGENTOPS_MAX_WAIT_TIME") if omitted_wait else self.max_wait_time

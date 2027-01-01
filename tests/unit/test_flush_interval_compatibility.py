@@ -82,6 +82,32 @@ def test_object_copy_keeps_provenance(cloner):
     assert config.export_flush_interval == 25
 
 
+@pytest.mark.parametrize("protocol", range(pickle.HIGHEST_PROTOCOL + 1))
+@pytest.mark.parametrize("explicit", [False, True])
+def test_all_pickle_protocols_keep_interval_provenance(protocol, explicit):
+    kwargs = {"export_flush_interval": 25} if explicit else {}
+    config = Config(max_wait_time=25, **kwargs)
+    restored = pickle.loads(pickle.dumps(config, protocol=protocol))
+    assert restored.dict() == config.dict()
+    restored.configure(max_wait_time=50)
+    assert restored.export_flush_interval == (25 if explicit else 50)
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [({}, (5000, 1000)), ({"max_wait_time": 25}, (25, 25)), ({"export_flush_interval": None}, (5000, None))],
+)
+def test_dataclass_subclass_with_existing_post_init_observes_resolved_fields(arguments, expected):
+    @dataclasses.dataclass
+    class LocalConfig(Config):
+        def __post_init__(self):
+            self.seen = (self.max_wait_time, self.export_flush_interval)
+
+    config = LocalConfig(**arguments)
+    assert config.seen == expected
+    assert (config.max_wait_time, config.export_flush_interval) == expected
+
+
 def test_restore_older_config_without_tracker():
     config = Config(export_flush_interval=300)
     # Simulates the instance dictionary persisted by pre-change dataclasses.
